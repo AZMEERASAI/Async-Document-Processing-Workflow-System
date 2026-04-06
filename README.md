@@ -114,6 +114,12 @@ Uses SQLite by default (see `tests/conftest.py`) so Postgres is not required for
 | POST | `/api/documents/{id}/finalize` | Copy draft → final (locks edits) |
 | GET | `/api/export/finalized?format=json\|csv` | Download export |
 
+Example upload with curl (multipart field name must be `files`):
+
+```bash
+curl -X POST http://localhost:8000/api/documents/upload -F "files=@samples/sample_resume.txt"
+```
+
 ## Sample files & exports
 
 - Text fixtures: [`samples/`](samples/)
