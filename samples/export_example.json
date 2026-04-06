@@ -1,0 +1,20 @@
+[
+  {
+    "document_id": "00000000-0000-0000-0000-000000000001",
+    "original_filename": "sample_resume.txt",
+    "finalized_at": "2026-04-06T12:00:00+00:00",
+    "result": {
+      "title": "sample resume",
+      "category": "hr",
+      "summary": "Jane Doe Software Engineer Experience Senior Developer...",
+      "keywords": ["engineer", "software", "python", "postgresql"],
+      "status": "review_pending",
+      "metadata": {
+        "filename": "sample_resume.txt",
+        "content_type": "text/plain",
+        "size_bytes": 256,
+        "parsed_status": "ok"
+      }
+    }
+  }
+]

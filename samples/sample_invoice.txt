@@ -1,0 +1,5 @@
+INVOICE #1042
+Vendor: Northwind Supplies
+Total Due: $1,240.00
+Payment terms: Net 30
+Line items: consulting hours, cloud hosting renewal

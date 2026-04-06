@@ -1,0 +1,14 @@
+.env
+.env.local
+node_modules/
+.next/
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+uploads/
+backend/uploads/
+backend/test_uploads/
+backend/test_docworkflow.db
+*.log

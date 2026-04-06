@@ -1,0 +1,9 @@
+Jane Doe
+Software Engineer
+
+Experience
+Senior Developer at Acme Corp — built APIs with FastAPI and async workflows.
+Education
+BS Computer Science
+
+Skills: Python, PostgreSQL, Redis, Celery, React
