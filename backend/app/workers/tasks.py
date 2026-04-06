@@ -1,37 +1,22 @@
-import re
 import time
 import uuid
 from datetime import datetime, timezone
-from pathlib import Path
 
 from app.celery_app import celery_app
 from app.database import SessionLocal
 from app.models import Document, Job, JobStatus
+from app.processing.text_extraction import (
+    extract_readable_text,
+    infer_category,
+    keywords_from_text,
+    summary_from_text,
+    title_from_text_or_filename,
+)
 from app.redis_pubsub import publish_progress
 
 
 def utcnow():
     return datetime.now(timezone.utc)
-
-
-def _read_text_preview(path: str, max_chars: int = 8000) -> str:
-    p = Path(path)
-    if not p.exists():
-        return ""
-    try:
-        raw = p.read_bytes()[: max_chars * 4]
-        return raw.decode("utf-8", errors="replace")[:max_chars]
-    except OSError:
-        return ""
-
-
-def _simple_keywords(text: str, limit: int = 12) -> list[str]:
-    words = re.findall(r"[A-Za-z]{4,}", text.lower())
-    freq: dict[str, int] = {}
-    for w in words:
-        freq[w] = freq.get(w, 0) + 1
-    ranked = sorted(freq.items(), key=lambda x: (-x[1], x[0]))
-    return [w for w, _ in ranked[:limit]]
 
 
 def _emit(db, job: Job, document: Document, event: str, percent: int, message: str | None = None) -> None:
@@ -61,33 +46,55 @@ def process_document_job(self, job_id_str: str) -> dict:
         db.commit()
 
         _emit(db, job, document, "job_started", 5, message="Worker picked up job")
-        time.sleep(0.4)
+        time.sleep(0.15)
 
-        _emit(db, job, document, "document_parsing_started", 15, message="Parsing document")
-        time.sleep(0.6)
-        text = _read_text_preview(document.storage_path)
-        if not text.strip():
-            text = f"(No text extracted — binary or empty file: {document.original_filename})"
+        # --- Parsing: extract human-readable text (PDF via PyMuPDF only) ---
+        _emit(db, job, document, "document_parsing_started", 12, message="Extracting text from document")
+        time.sleep(0.1)
 
-        _emit(db, job, document, "document_parsing_completed", 40, message="Parsing finished")
-        time.sleep(0.3)
+        clean_text, extraction_source = extract_readable_text(
+            document.storage_path,
+            content_type=document.content_type,
+            original_filename=document.original_filename,
+        )
 
-        _emit(db, job, document, "field_extraction_started", 50, message="Extracting structured fields")
-        time.sleep(0.5)
+        _emit(
+            db,
+            job,
+            document,
+            "document_parsing_completed",
+            38,
+            message="Clean text ready" if clean_text.strip() else "No text layer or unsupported format",
+        )
+        time.sleep(0.1)
 
-        title_guess = document.original_filename.rsplit(".", 1)[0].replace("_", " ").replace("-", " ")[:120]
-        keywords = _simple_keywords(text)
-        category = "general"
-        if any(k in text.lower() for k in ("invoice", "total", "due")):
-            category = "finance"
-        elif any(k in text.lower() for k in ("resume", "experience", "education")):
-            category = "hr"
+        # --- Structured fields from clean text only (never raw PDF bytes) ---
+        _emit(db, job, document, "field_extraction_started", 48, message="Generating structured fields")
+        time.sleep(0.1)
 
-        summary_source = text[:500].replace("\n", " ").strip()
-        summary = summary_source[:280] + ("…" if len(summary_source) > 280 else "")
+        has_text = bool(clean_text.strip())
+        title = title_from_text_or_filename(clean_text, document.original_filename)
+        category = infer_category(clean_text) if has_text else "general"
+        summary = (
+            summary_from_text(clean_text, max_sentences=3, max_chars=500)
+            if has_text
+            else (
+                "No extractable text found. For PDFs, ensure a text layer exists (not only scanned images)."
+                if extraction_source == "pdf"
+                else "No readable text content for this file type."
+            )
+        )
+        keywords = keywords_from_text(clean_text, limit=12) if has_text else []
+
+        if extraction_source == "unsupported" and not has_text:
+            summary = (
+                "This file type is not text-extracted here. Upload a PDF or plain text file (.txt, .md, etc.)."
+            )
+
+        parsed_status = "ok" if has_text else ("unsupported" if extraction_source == "unsupported" else "empty")
 
         result = {
-            "title": title_guess or document.original_filename,
+            "title": title,
             "category": category,
             "summary": summary,
             "keywords": keywords,
@@ -96,18 +103,19 @@ def process_document_job(self, job_id_str: str) -> dict:
                 "filename": document.original_filename,
                 "content_type": document.content_type,
                 "size_bytes": document.size_bytes,
-                "parsed_status": "ok" if text else "empty",
+                "parsed_status": parsed_status,
+                "extraction_source": extraction_source,
             },
         }
 
-        _emit(db, job, document, "field_extraction_completed", 85, message="Structured fields ready")
-        time.sleep(0.3)
+        _emit(db, job, document, "field_extraction_completed", 85, message="Structured JSON ready")
+        time.sleep(0.1)
 
         document.result_draft = result
         document.updated_at = utcnow()
         job.status = JobStatus.completed
         _emit(db, job, document, "final_result_stored", 95, message="Persisted draft result")
-        time.sleep(0.2)
+        time.sleep(0.1)
 
         _emit(db, job, document, "job_completed", 100, message="Processing complete")
         db.commit()
